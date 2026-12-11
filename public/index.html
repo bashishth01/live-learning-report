@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live Learning SQL Scratchpad</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 24px; color: #14213d; }
+  textarea { width: 100%; height: 220px; font: 13px Consolas, monospace; padding: 10px; box-sizing: border-box; }
+  .bar { display: flex; gap: 10px; align-items: center; margin: 10px 0; }
+  button { background: #14213d; color: #fff; border: 0; padding: 8px 18px; border-radius: 4px; cursor: pointer; }
+  .wrap { overflow: auto; max-height: 60vh; }
+  table { border-collapse: collapse; }
+  th, td { border: 1px solid #d8dde8; padding: 5px 10px; text-align: left; white-space: nowrap; }
+  th { background: #eef1f7; position: sticky; top: 0; }
+  .error { color: #b00020; }
+</style>
+</head>
+<body>
+<h2>Live Learning SQL Scratchpad</h2>
+<div class="bar">
+  <label>Saved query <select id="saved"><option value="">choose</option></select></label>
+</div>
+<textarea id="sql" spellcheck="false">select current_user, now()</textarea>
+<div class="bar">
+  <button id="run">Run (Ctrl+Enter)</button>
+  <span id="status"></span>
+</div>
+<div class="wrap"><table id="out"></table></div>
+<script>
+const $ = id => document.getElementById(id);
+
+fetch('/api/queries').then(r => r.json()).then(list => {
+  for (const q of list) $('saved').add(new Option(q.name, q.sql));
+});
+$('saved').onchange = e => { if (e.target.value) $('sql').value = e.target.value; };
+
+function row(values, tag) {
+  const tr = document.createElement('tr');
+  for (const v of values) {
+    const cell = document.createElement(tag);
+    cell.textContent = v === null ? 'NULL' : typeof v === 'object' ? JSON.stringify(v) : v;
+    tr.append(cell);
+  }
+  return tr;
+}
+
+async function run() {
+  $('status').textContent = 'Running...';
+  $('status').className = '';
+  $('out').replaceChildren();
+  try {
+    const res = await fetch('/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql: $('sql').value }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    $('out').append(row(data.columns, 'th'), ...data.rows.map(r => row(r, 'td')));
+    $('status').textContent = data.total + ' rows in ' + data.ms + ' ms' +
+      (data.total > data.rows.length ? ' (showing first ' + data.rows.length + ')' : '');
+  } catch (err) {
+    $('status').textContent = err.message;
+    $('status').className = 'error';
+  }
+}
+
+$('run').onclick = run;
+$('sql').onkeydown = e => { if (e.ctrlKey && e.key === 'Enter') run(); };
+</script>
+</body>
+</html>

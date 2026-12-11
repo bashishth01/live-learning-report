@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live Learning Report</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; background: #eef0f3; color: #14213d; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+  .box { background: #fff; border: 1px solid #dde1ea; border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .card { background: #f6f7f9; border: 1px solid #e3e6ee; border-radius: 8px; padding: 12px; }
+  .card b { display: block; font-size: 22px; }
+  .card small, .note { color: #6b7280; }
+  h3 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; }
+  .tabs button { border: 0; background: none; padding: 8px 16px; font: inherit; cursor: pointer; border-bottom: 3px solid transparent; }
+  .tabs button.on { border-color: #14213d; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #e8eaf0; }
+  input, select { font: inherit; padding: 4px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .tabs { display: flex; flex-wrap: wrap; margin-bottom: 12px; }
+  .scroll { overflow: auto; max-height: 520px; }
+  th { position: sticky; top: 0; background: #fff; }
+  .tools { display: flex; gap: 8px; margin-bottom: 8px; }
+  .tools button { font: inherit; cursor: pointer; }
+  .low { color: #b00020; font-weight: 600; }
+  #error { color: #b00020; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Live Learning Report</h1>
+  <div class="tabs" id="languages">
+    <button class="on" data-lang="german">German</button>
+    <button data-lang="english">English</button>
+  </div>
+  <div id="english" hidden><div class="box note">English report: not built yet.</div></div>
+  <div id="german">
+    <div class="box bar">
+      <label>From <input type="date" id="from"></label>
+      <label>To <input type="date" id="to"></label>
+      <label>RM <select id="rm"><option value="">All</option></select></label>
+      <label>Programme <select id="programme"><option value="">All</option><option value="Healthcare">Healthcare (GHC)</option><option value="Ausbildung">Ausbildung</option></select></label>
+      <label id="batchBox" hidden>Batch <select id="batch"><option value="">All</option></select></label>
+      <span id="status" class="note"></span> <span id="error"></span>
+    </div>
+    <div class="tabs" id="tabs"></div>
+    <div id="content"></div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const today = new Date().toLocaleDateString('en-CA');
+$('from').value = today.slice(0, 8) + '01';
+$('to').value = today;
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function box(title, ...children) {
+  const d = el('div', undefined, 'box');
+  d.append(el('h3', title), ...children);
+  return d;
+}
+function cards(list) {
+  const g = el('div', undefined, 'grid');
+  for (const [value, label, hint] of list) {
+    const c = el('div', undefined, 'card');
+    c.append(el('b', value), el('div', label), el('small', hint || ''));
+    g.append(c);
+  }
+  return g;
+}
+function table(heads, rows, lowColumn) {
+  const t = el('table'), h = el('tr');
+  heads.forEach(x => h.append(el('th', x)));
+  t.append(h);
+  for (const r of rows) {
+    const tr = el('tr');
+    r.forEach((v, i) => tr.append(el('td', v, i === lowColumn && parseFloat(v) < 60 ? 'low' : '')));
+    t.append(tr);
+  }
+  return t;
+}
+const pct = (part, whole) => whole ? (100 * part / whole).toFixed(1) + '%' : '-';
+
+function render(d) {
+  const stage = Object.fromEntries(d['01_learner_status'].map(r => [r.stage, r.learners]));
+  const fresh = d['02_new_learners'][0].new_learners;
+  const batches = d['04_batch_attendance'];
+  const status = d['06_batch_status'][0];
+  const pass = d['07_internal_pass'][0];
+  const level = d['08_level_conversion'];
+
+  const sum = (list, key) => list.reduce((n, r) => n + r[key], 0);
+  const trainers = Object.values(batches.reduce((all, r) => {
+    const t = all[r.trainer] ||= { trainer: r.trainer, batches: 0, learners: 0, marked: 0, attended: 0 };
+    t.batches++; t.learners += r.learners; t.marked += r.marked; t.attended += r.attended;
+    return all;
+  }, {})).sort((a, b) => a.attended / a.marked - b.attended / b.marked);
+  const under = batches.filter(r => r.attended / r.marked < 0.6).length;
+
+  $('content').replaceChildren(
+    box('Learners', cards([
+      [fresh, 'New', 'enrolled in this period'],
+      [stage.Ongoing || 0, 'Ongoing', 'incl. waiting for exam'],
+      [stage['On Hold'] || 0, 'On hold', 'today'],
+      [stage.Completed || 0, 'Completed', 'today'],
+      [stage['Completed without Success'] || 0, 'Completed without success', 'today'],
+      [stage.Dropped || 0, 'Dropped', 'today'],
+      [stage.Refunded || 0, 'Refunded', 'today'],
+      [stage['Not Responding'] || 0, 'Not responding', 'today'],
+    ])),
+    box('Candidates by RM', table(
+      ['RM', 'Total', 'New', 'Ongoing', 'On hold', 'Completed', 'Dropped', 'Refunded'],
+      d['03_by_rm'].map(r => [r.rm, r.total, r.new, r.ongoing, r.on_hold, r.completed, r.dropped, r.refunded]))),
+    box('Classes and batches', cards([
+      [status.new_batches, 'New batches', 'started in this period'],
+      [status.ongoing_batches, 'Ongoing batches', 'active today'],
+      [status.completed_batches, 'Completed batches', 'approximate'],
+      [pct(sum(batches, 'attended'), sum(batches, 'marked')), 'Avg attendance', 'attended / marked'],
+      [under + ' / ' + batches.length, 'Batches under 60%', 'with classes in period'],
+      [batches.length ? (sum(batches, 'learners') / batches.length).toFixed(1) : '-', 'Avg learners per batch', 'marked in period'],
+    ])),
+    box('Attendance by month', cards(d['05_attendance_by_month'].map(r => [r.attendance_pct + '%', r.month]))),
+    box('Pass and level', cards([
+      [pct(pass.passed, pass.attempted), 'Internal pass %', pass.passed + ' of ' + pass.attempted + ' in this period'],
+      ...level.map(r => [pct(r.reached, r.learners), r.programme + ' conversion', r.reached + ' of ' + r.learners + ' (today)']),
+      [pct(sum(level, 'reached'), sum(level, 'learners')), 'All programmes', 'conversion to target level'],
+      ['-', 'External pass %', 'rule not agreed yet'],
+      ['-', 'Class rating', 'not in Supabase'],
+    ])),
+    box('Batches, lowest attendance first', table(
+      ['Batch', 'Level', 'Trainer', 'Learners', 'Attendance'],
+      batches.map(r => [r.batch, r.level, r.trainer, r.learners, pct(r.attended, r.marked)]), 4)),
+    box('By trainer', table(
+      ['Trainer', 'Batches', 'Learners', 'Attendance'],
+      trainers.map(t => [t.trainer, t.batches, t.learners, pct(t.attended, t.marked)]), 3)),
+  );
+}
+
+const TABS = [
+  ['overview', 'Overview'], ['1_trainer', 'Trainer view'], ['2_contracts', 'Contracts'],
+  ['3_enrolment', 'Enrolment'], ['4_tests', 'Tests'], ['5_exams', 'Exams'],
+  ['6_roster', 'Session roster'], ['7_cv', 'CVs'], ['8_invoicing', 'Mentor invoicing'],
+  ['methodology', 'Methodology'],
+];
+let tab = TABS.some(x => x[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
+let latest = 0;
+
+// table with search box and CSV download, used by every tab folder
+function dataTable(part) {
+  const search = el('input');
+  search.placeholder = 'Search';
+  const csv = el('button', 'Download CSV');
+  const count = el('span', '', 'note');
+  const tools = el('div', undefined, 'tools');
+  tools.append(search, csv, count);
+  const scroll = el('div', undefined, 'scroll');
+  let shown = [];
+  const draw = () => {
+    const word = search.value.toLowerCase();
+    shown = part.rows.filter(r => part.columns.some(c => String(r[c] ?? '').toLowerCase().includes(word)));
+    count.textContent = shown.length + ' rows' + (shown.length > 500 ? ', first 500 shown' : '');
+    scroll.replaceChildren(table(part.columns, shown.slice(0, 500).map(r => part.columns.map(c => r[c] ?? ''))));
+  };
+  search.oninput = draw;
+  csv.onclick = () => {
+    const cell = v => {
+      let s = String(v ?? '');
+      if (/^[=+@]/.test(s)) s = "'" + s;
+      return '"' + s.replaceAll('"', '""') + '"';
+    };
+    const lines = [part.columns, ...shown.map(r => part.columns.map(c => r[c]))].map(r => r.map(cell).join(','));
+    const a = el('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv' }));
+    a.download = part.title + '.csv';
+    a.click();
+  };
+  draw();
+  const d = el('div');
+  d.append(tools, scroll);
+  return d;
+}
+
+function renderTab(parts) {
+  $('content').replaceChildren(...parts.map(part => {
+    const body = part.view === 'cards'
+      ? cards(part.columns.map(c => [part.rows[0]?.[c] ?? '-', c]))
+      : dataTable(part);
+    return part.note ? box(part.title, body, el('div', 'Check before use: ' + part.note, 'note')) : box(part.title, body);
+  }));
+}
+
+async function getJson(url) {
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+// Methodology = the comment header of every query file, so it cannot go out of date
+function renderMethodology(files) {
+  $('content').replaceChildren(...files.filter(f => /^(report|tabs)\//.test(f.name)).map(f => {
+    const notes = f.sql.split('\n').filter(l => l.startsWith('--') && !l.startsWith('-- PARAMS') && !l.startsWith('-- VIEW'));
+    const pre = el('div', notes.map(l => l.slice(3)).join('\n'));
+    pre.style.whiteSpace = 'pre-wrap';
+    return box(f.name, pre);
+  }));
+}
+
+async function load() {
+  const mine = ++latest;
+  $('status').textContent = 'Loading...';
+  $('error').textContent = '';
+  $('batchBox').hidden = tab !== '6_roster';
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab));
+  $('content').replaceChildren();
+  try {
+    const query = new URLSearchParams(['from', 'to', 'rm', 'programme', 'batch'].map(k => [k, $(k).value]));
+    const url = tab === 'methodology' ? '/api/queries'
+      : tab === 'overview' ? '/api/report?' + query
+      : '/api/tab?tab=' + tab + '&' + query;
+    const data = await getJson(url);
+    if (mine !== latest) return; // a newer click is already loading
+    if (tab === 'methodology') renderMethodology(data);
+    else if (tab === 'overview') render(data);
+    else renderTab(data);
+  } catch (err) {
+    if (mine !== latest) return;
+    $('error').textContent = err.message;
+  }
+  $('status').textContent = '';
+}
+
+async function loadFilters() {
+  try {
+    const lists = await getJson('/api/filters');
+    for (const key of ['rm', 'batch']) {
+      for (const o of lists[key]) $(key).add(new Option(o.name, o.id));
+    }
+  } catch (err) {
+    $('error').textContent = err.message;
+  }
+}
+
+for (const [id, label] of TABS) {
+  const b = el('button', label);
+  b.dataset.tab = id;
+  b.onclick = () => { tab = id; location.hash = id; load(); };
+  $('tabs').append(b);
+}
+['from', 'to', 'rm', 'programme', 'batch'].forEach(k => $(k).onchange = load);
+document.querySelectorAll('#languages button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#languages button').forEach(x => x.classList.toggle('on', x === b));
+  $('german').hidden = b.dataset.lang !== 'german';
+  $('english').hidden = b.dataset.lang !== 'english';
+});
+loadFilters();
+load();
+</script>
+</body>
+</html>
